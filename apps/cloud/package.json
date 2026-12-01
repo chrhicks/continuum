@@ -1,0 +1,23 @@
+{
+  "name": "@continuum/cloud",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "ALCHEMY_TELEMETRY_DISABLED=1 DO_NOT_TRACK=1 alchemy dev",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "bun test test"
+  },
+  "dependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.87",
+    "@continuum/core": "workspace:*",
+    "@effect/platform-bun": "4.1.7",
+    "@effect/platform-node": "4.1.7",
+    "alchemy": "2.0.0-beta.87",
+    "effect": "4.1.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261129.1",
+    "@types/node": "25.9.1"
+  }
+}

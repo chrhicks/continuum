@@ -8,5 +8,6 @@
     "skipLibCheck": true,
     "types": ["bun-types"]
   },
-  "include": ["apps/**/*.ts", "packages/**/*.ts", "tools/**/*.ts"]
+  "include": ["apps/**/*.ts", "packages/**/*.ts", "tools/**/*.ts"],
+  "exclude": ["apps/cloud/src", "apps/cloud/alchemy.run.ts"]
 }
