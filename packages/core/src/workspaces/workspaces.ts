@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import { queryOne, type SqliteDriver } from '../database/sqlite-driver'
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute, relative, sep } from 'node:path'
 import { ContinuumError, WorkspaceConflictError } from '../errors'
@@ -80,15 +80,16 @@ export function prepareWorkspaceResolution(
 }
 
 export function resolveWorkspace(
-  database: Database,
+  driver: SqliteDriver,
   requestedPath: string,
 ): ResolvedWorkspace {
   const prepared = prepareWorkspaceResolution(requestedPath)
 
   try {
-    return database
-      .transaction(() => registerWorkspaceInTransaction(database, prepared))
-      .immediate()
+    return driver.transaction(
+      () => registerWorkspaceInTransaction(driver, prepared),
+      'write',
+    )
   } catch (cause) {
     if (cause instanceof ContinuumError) throw cause
     throw new ContinuumError({
@@ -102,47 +103,41 @@ export function resolveWorkspace(
 }
 
 export function lookupPreparedWorkspace(
-  database: Database,
+  driver: SqliteDriver,
   prepared: PreparedWorkspace,
 ): ResolvedWorkspace | null {
-  const workspace = selectPreparedWorkspace(database, prepared)
-  return workspace ? readWorkspaceInfo(database, workspace.id) : null
+  const workspace = selectPreparedWorkspace(driver, prepared)
+  return workspace ? readWorkspaceInfo(driver, workspace.id) : null
 }
 
 export function registerWorkspaceInTransaction(
-  database: Database,
+  driver: SqliteDriver,
   prepared: PreparedWorkspace,
 ): ResolvedWorkspace {
-  const workspace = selectPreparedWorkspace(database, prepared)
+  const workspace = selectPreparedWorkspace(driver, prepared)
   const resolved =
     workspace ??
-    createWorkspace(
-      database,
-      prepared.remoteAliases[0] ?? prepared.rootPathAlias,
-    )
+    createWorkspace(driver, prepared.remoteAliases[0] ?? prepared.rootPathAlias)
 
   for (const alias of [...prepared.pathAliases, ...prepared.remoteAliases]) {
-    addAlias(database, resolved.id, alias, prepared.requestedPathAlias.value)
+    addAlias(driver, resolved.id, alias, prepared.requestedPathAlias.value)
   }
 
-  return readWorkspaceInfo(database, resolved.id)
+  return readWorkspaceInfo(driver, resolved.id)
 }
 
 function selectPreparedWorkspace(
-  database: Database,
+  driver: SqliteDriver,
   prepared: PreparedWorkspace,
 ): StoredWorkspace | null {
   const requestedPathWorkspace = findWorkspaceByAlias(
-    database,
+    driver,
     prepared.requestedPathAlias,
   )
-  const rootPathWorkspace = findWorkspaceByAlias(
-    database,
-    prepared.rootPathAlias,
-  )
-  const remoteOwners = findOwnedAliases(database, prepared.remoteAliases)
+  const rootPathWorkspace = findWorkspaceByAlias(driver, prepared.rootPathAlias)
+  const remoteOwners = findOwnedAliases(driver, prepared.remoteAliases)
   const descendantPathOwners = prepared.isGitRepository
-    ? findDescendantPathOwners(database, prepared.rootPathAlias.value)
+    ? findDescendantPathOwners(driver, prepared.rootPathAlias.value)
     : []
 
   return selectWorkspace({
@@ -259,17 +254,15 @@ function selectWorkspace(options: {
 }
 
 function findDescendantPathOwners(
-  database: Database,
+  driver: SqliteDriver,
   rootPath: string,
 ): OwnedAlias[] {
-  const aliases = database
-    .query(
-      `SELECT a.kind, a.value, w.id, w.identity_kind, w.identity_value
+  const aliases = driver.query<WorkspaceAlias & StoredWorkspace>(
+    `SELECT a.kind, a.value, w.id, w.identity_kind, w.identity_value
        FROM workspace_aliases a
        JOIN workspaces w ON w.id = a.workspace_id
        WHERE a.kind = 'path'`,
-    )
-    .all() as Array<WorkspaceAlias & StoredWorkspace>
+  )
 
   return aliases
     .filter((alias) => isDescendantPath(rootPath, alias.value))
@@ -308,11 +301,11 @@ function selectDescendantWorkspace(
 }
 
 function findOwnedAliases(
-  database: Database,
+  driver: SqliteDriver,
   aliases: WorkspaceAlias[],
 ): OwnedAlias[] {
   return aliases.flatMap((alias) => {
-    const workspace = findWorkspaceByAlias(database, alias)
+    const workspace = findWorkspaceByAlias(driver, alias)
     return workspace ? [{ alias, workspace }] : []
   })
 }
@@ -346,21 +339,21 @@ function throwWorkspaceConflict(
 }
 
 function findWorkspaceByAlias(
-  database: Database,
+  driver: SqliteDriver,
   alias: WorkspaceAlias,
 ): StoredWorkspace | null {
-  return database
-    .query(
-      `SELECT w.id, w.identity_kind, w.identity_value
+  return queryOne<StoredWorkspace>(
+    driver,
+    `SELECT w.id, w.identity_kind, w.identity_value
        FROM workspace_aliases a
        JOIN workspaces w ON w.id = a.workspace_id
        WHERE a.kind = ? AND a.value = ?`,
-    )
-    .get(alias.kind, alias.value) as StoredWorkspace | null
+    [alias.kind, alias.value],
+  )
 }
 
 function createWorkspace(
-  database: Database,
+  driver: SqliteDriver,
   identity: WorkspaceAlias,
 ): StoredWorkspace {
   const workspace: StoredWorkspace = {
@@ -368,28 +361,27 @@ function createWorkspace(
     identity_kind: identity.kind,
     identity_value: identity.value,
   }
-  database
-    .query(
-      `INSERT INTO workspaces
+  driver.query(
+    `INSERT INTO workspaces
        (id, identity_kind, identity_value, created_at)
        VALUES (?, ?, ?, ?)`,
-    )
-    .run(
+    [
       workspace.id,
       workspace.identity_kind,
       workspace.identity_value,
       new Date().toISOString(),
-    )
+    ],
+  )
   return workspace
 }
 
 function addAlias(
-  database: Database,
+  driver: SqliteDriver,
   workspaceId: string,
   alias: WorkspaceAlias,
   workspacePath: string,
 ): void {
-  const existing = findWorkspaceByAlias(database, alias)
+  const existing = findWorkspaceByAlias(driver, alias)
   if (existing) {
     if (existing.id !== workspaceId) {
       throw new WorkspaceConflictError({
@@ -400,31 +392,29 @@ function addAlias(
     return
   }
 
-  database
-    .query(
-      `INSERT INTO workspace_aliases
+  driver.query(
+    `INSERT INTO workspace_aliases
        (kind, value, workspace_id, created_at)
        VALUES (?, ?, ?, ?)`,
-    )
-    .run(alias.kind, alias.value, workspaceId, new Date().toISOString())
+    [alias.kind, alias.value, workspaceId, new Date().toISOString()],
+  )
 }
 
 function readWorkspaceInfo(
-  database: Database,
+  driver: SqliteDriver,
   workspaceId: string,
 ): ResolvedWorkspace {
-  const workspace = database
-    .query(
-      `SELECT id, identity_kind, identity_value
+  const workspace = queryOne<StoredWorkspace>(
+    driver,
+    `SELECT id, identity_kind, identity_value
        FROM workspaces WHERE id = ?`,
-    )
-    .get(workspaceId) as StoredWorkspace
-  const aliases = database
-    .query(
-      `SELECT kind, value FROM workspace_aliases
+    [workspaceId],
+  ) as StoredWorkspace
+  const aliases = driver.query<WorkspaceAlias>(
+    `SELECT kind, value FROM workspace_aliases
        WHERE workspace_id = ? ORDER BY kind, value`,
-    )
-    .all(workspaceId) as WorkspaceAlias[]
+    [workspaceId],
+  )
 
   return {
     id: workspace.id,

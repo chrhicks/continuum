@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import { queryOne, type SqliteDriver } from '../database/sqlite-driver'
 import { ContinuumError } from '../errors'
 import {
   prepareWorkspaceResolution,
@@ -81,16 +81,16 @@ const maximumQueryLength = 2_000
 const maximumGetIds = 100
 
 export function searchMemory(
-  database: Database,
+  driver: SqliteDriver,
   input: SearchMemoryInput,
 ): MemorySearchResult {
   const search = normalizeSearch(input)
   const preparedScope = prepareRetrievalScope(input, 'search memory')
 
   try {
-    return database.transaction(() => {
+    return driver.transaction(() => {
       const scope = resolveRetrievalScope(
-        database,
+        driver,
         preparedScope,
         'search memory',
       )
@@ -98,41 +98,37 @@ export function searchMemory(
         if (search.cursor !== null) throwInvalidSearchCursor()
         return emptySearchResult()
       }
-      return readSearchPage(database, scope, search)
-    })()
+      return readSearchPage(driver, scope, search)
+    }, 'read')
   } catch (cause) {
     throwRetrievalError(cause, 'search memory', input.workspace)
   }
 }
 
 export function getMemory(
-  database: Database,
+  driver: SqliteDriver,
   input: GetMemoryInput,
 ): GetMemoryResult {
   const ids = normalizeIds(input.ids)
   const preparedScope = prepareRetrievalScope(input, 'get memory')
 
   try {
-    return database.transaction(() => {
-      const scope = resolveRetrievalScope(database, preparedScope, 'get memory')
+    return driver.transaction(() => {
+      const scope = resolveRetrievalScope(driver, preparedScope, 'get memory')
       if (!scope) return { records: [], missingIds: ids }
 
       const placeholders = ids.map(() => '?').join(', ')
       const inScope = scopeClause('memory_records', scope)
-      const rows = database
-        .query(
-          `SELECT rowid, id
+      const rows = driver.query<{ rowid: number; id: string }>(
+        `SELECT rowid, id
            FROM memory_records
            WHERE id IN (${placeholders})
              AND ${inScope.clause}`,
-        )
-        .all(...ids, ...inScope.parameters) as Array<{
-        rowid: number
-        id: string
-      }>
+        [...ids, ...inScope.parameters],
+      )
       const rowById = new Map(rows.map((row) => [row.id, row.rowid]))
       const hydrated = readMemoryRecords(
-        database,
+        driver,
         rows.map((row) => row.rowid),
       )
       const records: MemoryRecord[] = []
@@ -144,14 +140,14 @@ export function getMemory(
         else missingIds.push(id)
       }
       return { records, missingIds }
-    })()
+    }, 'read')
   } catch (cause) {
     throwRetrievalError(cause, 'get memory', input.workspace)
   }
 }
 
 export function summarizeWorkspace(
-  database: Database,
+  driver: SqliteDriver,
   input: WorkspaceSummaryInput,
 ): WorkspaceSummaryResult {
   const limit = normalizeLimit(
@@ -172,30 +168,28 @@ export function summarizeWorkspace(
   }
 
   try {
-    return database
-      .transaction(() => {
-        const workspace = registerWorkspaceInTransaction(
-          database,
-          preparedWorkspace,
-        )
-        const page = readSearchPage(
-          database,
-          { key: workspace.id, workspaceIds: [workspace.id] },
-          search,
-        )
-        return {
-          workspace: publicWorkspaceInfo(workspace),
-          ...page,
-        }
-      })
-      .immediate()
+    return driver.transaction(() => {
+      const workspace = registerWorkspaceInTransaction(
+        driver,
+        preparedWorkspace,
+      )
+      const page = readSearchPage(
+        driver,
+        { key: workspace.id, workspaceIds: [workspace.id] },
+        search,
+      )
+      return {
+        workspace: publicWorkspaceInfo(workspace),
+        ...page,
+      }
+    }, 'write')
   } catch (cause) {
     throwRetrievalError(cause, 'summarize workspace', input.workspace)
   }
 }
 
 function readSearchPage(
-  database: Database,
+  driver: SqliteDriver,
   scope: RetrievalScope,
   search: NormalizedSearch,
 ): MemorySearchResult {
@@ -207,11 +201,11 @@ function readSearchPage(
     search.cursor !== null ? decodeRetrievalCursor(search.cursor, cursor) : null
   const position =
     anchorRowid !== null
-      ? resolveCursorPosition(database, scope, search, mode, anchorRowid)
+      ? resolveCursorPosition(driver, scope, search, mode, anchorRowid)
       : null
   const candidates = search.ftsExpression
-    ? findFtsCandidates(database, scope, search, position)
-    : findChronologicalCandidates(database, scope, search, position)
+    ? findFtsCandidates(driver, scope, search, position)
+    : findChronologicalCandidates(driver, scope, search, position)
   if (
     mode === 'fts' &&
     candidates.some(
@@ -227,7 +221,7 @@ function readSearchPage(
   const hasMore = candidates.length > search.limit
   const pageCandidates = candidates.slice(0, search.limit)
   const recordsByRowid = readMemoryRecords(
-    database,
+    driver,
     pageCandidates.map(({ rowid }) => rowid),
   )
   const records = pageCandidates.map(({ rowid }) => {
@@ -252,7 +246,7 @@ function readSearchPage(
 }
 
 function resolveCursorPosition(
-  database: Database,
+  driver: SqliteDriver,
   scope: RetrievalScope,
   search: NormalizedSearch,
   mode: RetrievalMode,
@@ -261,17 +255,17 @@ function resolveCursorPosition(
   const { clauses, parameters } = canonicalFilters('r', scope, search)
   const candidate =
     mode === 'chronological'
-      ? (database
-          .query(
-            `SELECT r.rowid, r.id, r.created_at
+      ? queryOne<Candidate>(
+          driver,
+          `SELECT r.rowid, r.id, r.created_at
              FROM memory_records r
              WHERE r.rowid = ?
                AND ${clauses.join('\n               AND ')}`,
-          )
-          .get(recordRowid, ...parameters) as Candidate | null)
-      : (database
-          .query(
-            `SELECT
+          [recordRowid, ...parameters],
+        )
+      : queryOne<Candidate>(
+          driver,
+          `SELECT
                r.rowid,
                r.id,
                r.created_at,
@@ -281,12 +275,8 @@ function resolveCursorPosition(
              WHERE memory_fts MATCH ?
                AND r.rowid = ?
                AND ${clauses.join('\n               AND ')}`,
-          )
-          .get(
-            search.ftsExpression,
-            recordRowid,
-            ...parameters,
-          ) as Candidate | null)
+          [search.ftsExpression, recordRowid, ...parameters],
+        )
 
   if (!candidate) throwInvalidSearchCursor()
   if (
@@ -303,7 +293,7 @@ function resolveCursorPosition(
 }
 
 function findChronologicalCandidates(
-  database: Database,
+  driver: SqliteDriver,
   scope: RetrievalScope,
   search: NormalizedSearch,
   position: Candidate | null,
@@ -314,19 +304,18 @@ function findChronologicalCandidates(
     parameters.push(position.created_at, position.created_at, position.id)
   }
 
-  return database
-    .query(
-      `SELECT r.rowid, r.id, r.created_at
+  return driver.query<Candidate>(
+    `SELECT r.rowid, r.id, r.created_at
        FROM memory_records r
        WHERE ${clauses.join('\n         AND ')}
        ORDER BY r.created_at DESC, r.id DESC
        LIMIT ?`,
-    )
-    .all(...parameters, search.limit + 1) as Candidate[]
+    [...parameters, search.limit + 1],
+  )
 }
 
 function findFtsCandidates(
-  database: Database,
+  driver: SqliteDriver,
   scope: RetrievalScope,
   search: NormalizedSearch,
   position: Candidate | null,
@@ -365,9 +354,8 @@ function findFtsCandidates(
     )
   }
 
-  return database
-    .query(
-      `WITH ranked AS MATERIALIZED (
+  return driver.query<Candidate>(
+    `WITH ranked AS MATERIALIZED (
          SELECT
            r.rowid,
            r.id,
@@ -383,13 +371,8 @@ function findFtsCandidates(
        ${cursorClause}
        ORDER BY score ASC, created_at DESC, id DESC
        LIMIT ?`,
-    )
-    .all(
-      expression,
-      ...parameters,
-      ...cursorParameters,
-      search.limit + 1,
-    ) as Candidate[]
+    [expression, ...parameters, ...cursorParameters, search.limit + 1],
+  )
 }
 
 function canonicalFilters(

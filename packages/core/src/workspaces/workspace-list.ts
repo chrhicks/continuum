@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { SqliteDriver } from '../database/sqlite-driver'
 import { ContinuumError } from '../errors'
 import type { WorkspaceAlias, WorkspaceInfo } from './workspaces'
 
@@ -28,12 +28,11 @@ type WorkspaceRow = {
  * Lists every logical workspace, most recently active first. Read-only: it
  * never registers a workspace, so it is safe to call from any directory.
  */
-export function listWorkspaces(database: Database): WorkspaceListResult {
+export function listWorkspaces(driver: SqliteDriver): WorkspaceListResult {
   try {
-    return database.transaction(() => {
-      const rows = database
-        .query(
-          `SELECT
+    return driver.transaction(() => {
+      const rows = driver.query<WorkspaceRow>(
+        `SELECT
              w.id,
              w.identity_kind,
              w.identity_value,
@@ -48,14 +47,11 @@ export function listWorkspaces(database: Database): WorkspaceListResult {
            ) s ON s.superseded_record_rowid = r.rowid
            GROUP BY w.id
            ORDER BY newest_created_at IS NULL, newest_created_at DESC, w.id`,
-        )
-        .all() as WorkspaceRow[]
-      const aliases = database
-        .query(
-          `SELECT workspace_id, kind, value
+      )
+      const aliases = driver.query<WorkspaceAlias & { workspace_id: string }>(
+        `SELECT workspace_id, kind, value
            FROM workspace_aliases ORDER BY workspace_id, kind, value`,
-        )
-        .all() as Array<WorkspaceAlias & { workspace_id: string }>
+      )
 
       const aliasesByWorkspace = new Map<string, WorkspaceAlias[]>()
       for (const { workspace_id, kind, value } of aliases) {
@@ -75,7 +71,7 @@ export function listWorkspaces(database: Database): WorkspaceListResult {
           newestCreatedAt: row.newest_created_at,
         })),
       }
-    })()
+    }, 'read')
   } catch (cause) {
     throw new ContinuumError({
       code: 'DATABASE_ERROR',

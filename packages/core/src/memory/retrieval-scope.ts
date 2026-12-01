@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import type { SqliteDriver } from '../database/sqlite-driver'
 import { ContinuumError } from '../errors'
 import {
   lookupPreparedWorkspace,
@@ -74,7 +74,7 @@ export function prepareRetrievalScope(
  * existing workspace.
  */
 export function resolveRetrievalScope(
-  database: Database,
+  driver: SqliteDriver,
   prepared: PreparedRetrievalScope,
   operation: string,
 ): RetrievalScope | null {
@@ -82,7 +82,7 @@ export function resolveRetrievalScope(
     case 'all':
       return { key: 'all', workspaceIds: null }
     case 'path': {
-      const workspace = lookupPreparedWorkspace(database, prepared.workspace)
+      const workspace = lookupPreparedWorkspace(driver, prepared.workspace)
       return workspace
         ? { key: workspace.id, workspaceIds: [workspace.id] }
         : null
@@ -90,11 +90,11 @@ export function resolveRetrievalScope(
     case 'ids': {
       const placeholders = prepared.workspaceIds.map(() => '?').join(', ')
       const found = new Set(
-        (
-          database
-            .query(`SELECT id FROM workspaces WHERE id IN (${placeholders})`)
-            .all(...prepared.workspaceIds) as Array<{ id: string }>
-        ).map(({ id }) => id),
+        driver
+          .query<{
+            id: string
+          }>(`SELECT id FROM workspaces WHERE id IN (${placeholders})`, prepared.workspaceIds)
+          .map(({ id }) => id),
       )
       const missing = prepared.workspaceIds.find((id) => !found.has(id))
       if (missing !== undefined) {

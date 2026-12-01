@@ -216,7 +216,7 @@ describe('central Continuum database', () => {
     const dataPaths = resolveContinuumDataPaths({ dataDirectory })
     const databasePath = dataPaths.databasePath
     const database = openContinuumDatabase(dataPaths)
-    expect(pragmaNumber(database, 'user_version')).toBe(latestSchemaVersion)
+    expect(schemaVersion(database)).toBe(latestSchemaVersion)
     expect(pragmaNumber(database, 'foreign_keys')).toBe(1)
     expect(pragmaNumber(database, 'busy_timeout', 'timeout')).toBe(5_000)
     expect(pragmaText(database, 'journal_mode')).toBe('wal')
@@ -227,6 +227,7 @@ describe('central Continuum database', () => {
         'memory_record_tags',
         'memory_records',
         'memory_supersessions',
+        'schema_migrations',
         'workspace_aliases',
         'workspaces',
       ]),
@@ -301,7 +302,16 @@ describe('central Continuum database', () => {
     current.close()
 
     const newer = new Database(newerPaths.databasePath)
-    newer.exec(`PRAGMA user_version = ${latestSchemaVersion + 1}`)
+    newer
+      .query(
+        `INSERT INTO schema_migrations (version, name, applied_at)
+         VALUES (?, ?, ?)`,
+      )
+      .run(
+        latestSchemaVersion + 1,
+        'future schema',
+        '2026-01-01T00:00:00.000Z',
+      )
     newer.close()
 
     expectContinuumFailure(() => openContinuumDatabase(newerPaths), {
@@ -310,9 +320,7 @@ describe('central Continuum database', () => {
       message: `Database schema version ${latestSchemaVersion + 1} is newer than supported version ${latestSchemaVersion}.`,
     })
     const newerAfterFailure = new Database(newerPaths.databasePath)
-    expect(pragmaNumber(newerAfterFailure, 'user_version')).toBe(
-      latestSchemaVersion + 1,
-    )
+    expect(schemaVersion(newerAfterFailure)).toBe(latestSchemaVersion + 1)
     newerAfterFailure.close()
 
     const failingDataDirectory = makeDirectory(root, 'failing-data')
@@ -329,7 +337,7 @@ describe('central Continuum database', () => {
       message: 'Failed to apply migration 1: canonical memory tables.',
     })
     const afterFailure = new Database(failingPaths.databasePath)
-    expect(pragmaNumber(afterFailure, 'user_version')).toBe(0)
+    expect(schemaVersion(afterFailure)).toBe(0)
     expect(tableNames(afterFailure)).toEqual(['workspaces'])
     afterFailure.close()
   })
@@ -342,7 +350,7 @@ describe('central Continuum database', () => {
     await openConcurrently(root, freshDataDirectory, workspace, 'fresh')
 
     const fresh = new Database(join(freshDataDirectory, 'continuum.db'))
-    expect(pragmaNumber(fresh, 'user_version')).toBe(latestSchemaVersion)
+    expect(schemaVersion(fresh)).toBe(latestSchemaVersion)
     expect(countRows(fresh, 'workspaces')).toBe(1)
     expect(tableNames(fresh)).toContain('memory_fts')
     fresh.close()
@@ -374,13 +382,13 @@ describe('central Continuum database', () => {
       )
     versionOne.exec('DROP TABLE memory_fts')
     versionOne.exec('DROP INDEX memory_records_created_idx')
-    versionOne.exec('PRAGMA user_version = 1')
+    versionOne.exec('DELETE FROM schema_migrations WHERE version > 1')
     versionOne.close()
 
     await openConcurrently(root, upgradeDataDirectory, workspace, 'upgrade')
 
     const upgraded = new Database(upgradePaths.databasePath)
-    expect(pragmaNumber(upgraded, 'user_version')).toBe(latestSchemaVersion)
+    expect(schemaVersion(upgraded)).toBe(latestSchemaVersion)
     expect(
       upgraded
         .query(
@@ -412,11 +420,11 @@ describe('central Continuum database', () => {
 
     const versionThree = new Database(dataPaths.databasePath)
     versionThree.exec('DROP INDEX memory_records_created_idx')
-    versionThree.exec('PRAGMA user_version = 3')
+    versionThree.exec('DELETE FROM schema_migrations WHERE version > 3')
     versionThree.close()
 
     const upgraded = openContinuumDatabase(dataPaths)
-    expect(pragmaNumber(upgraded, 'user_version')).toBe(4)
+    expect(schemaVersion(upgraded)).toBe(4)
     expect(
       upgraded
         .query(
@@ -467,11 +475,11 @@ describe('central Continuum database', () => {
       .run(record.rowid, 'migration-anchor')
     versionOne.exec('DROP TABLE memory_fts')
     versionOne.exec('DROP INDEX memory_records_created_idx')
-    versionOne.exec('PRAGMA user_version = 1')
+    versionOne.exec('DELETE FROM schema_migrations WHERE version > 1')
     versionOne.close()
 
     const migrated = openContinuumDatabase(dataPaths)
-    expect(pragmaNumber(migrated, 'user_version')).toBe(latestSchemaVersion)
+    expect(schemaVersion(migrated)).toBe(latestSchemaVersion)
     expect(
       migrated
         .query(
@@ -507,6 +515,86 @@ describe('central Continuum database', () => {
       },
     ])
     reopened.close()
+  })
+
+  test('bridges legacy PRAGMA user_version databases onto schema_migrations', () => {
+    const root = temporaryRoot()
+    const workspace = makeDirectory(root, 'legacy-bridge-workspace')
+
+    const v4Directory = join(root, 'legacy-v4')
+    const v4Paths = resolveContinuumDataPaths({ dataDirectory: v4Directory })
+    const setupV4 = createContinuum({ dataDirectory: v4Directory })
+    setupV4.record({ workspace, content: 'Existing local record.' })
+    setupV4.close()
+
+    const legacyV4 = new Database(v4Paths.databasePath)
+    legacyV4.exec('DROP TABLE schema_migrations')
+    legacyV4.exec(`PRAGMA user_version = ${latestSchemaVersion}`)
+    legacyV4.close()
+
+    const bridgedV4 = openContinuumDatabase(v4Paths)
+    expect(schemaVersion(bridgedV4)).toBe(latestSchemaVersion)
+    expect(pragmaNumber(bridgedV4, 'user_version')).toBe(0)
+    expect(countRows(bridgedV4, 'memory_records')).toBe(1)
+    bridgedV4.close()
+
+    const reopenedV4 = openContinuumDatabase(v4Paths)
+    expect(schemaVersion(reopenedV4)).toBe(latestSchemaVersion)
+    expect(pragmaNumber(reopenedV4, 'user_version')).toBe(0)
+    reopenedV4.close()
+
+    const v3Directory = join(root, 'legacy-v3')
+    const v3Paths = resolveContinuumDataPaths({ dataDirectory: v3Directory })
+    const setupV3 = createContinuum({ dataDirectory: v3Directory })
+    setupV3.record({ workspace, content: 'Needs v4 index upgrade.' })
+    setupV3.close()
+
+    const legacyV3 = new Database(v3Paths.databasePath)
+    legacyV3.exec('DROP INDEX memory_records_created_idx')
+    legacyV3.exec('DROP TABLE schema_migrations')
+    legacyV3.exec('PRAGMA user_version = 3')
+    legacyV3.close()
+
+    const bridgedV3 = openContinuumDatabase(v3Paths)
+    expect(schemaVersion(bridgedV3)).toBe(latestSchemaVersion)
+    expect(pragmaNumber(bridgedV3, 'user_version')).toBe(0)
+    expect(
+      bridgedV3
+        .query(
+          `EXPLAIN QUERY PLAN
+           SELECT rowid FROM memory_records
+           ORDER BY created_at DESC, id DESC LIMIT 5`,
+        )
+        .all()
+        .map((row) => (row as { detail: string }).detail)
+        .join('\n'),
+    ).toContain('memory_records_created_idx')
+    bridgedV3.close()
+
+    const newerDirectory = join(root, 'legacy-newer')
+    const newerPaths = resolveContinuumDataPaths({
+      dataDirectory: newerDirectory,
+    })
+    const setupNewer = createContinuum({ dataDirectory: newerDirectory })
+    setupNewer.resolveWorkspace(workspace)
+    setupNewer.close()
+
+    const legacyNewer = new Database(newerPaths.databasePath)
+    legacyNewer.exec('DROP TABLE schema_migrations')
+    legacyNewer.exec(`PRAGMA user_version = ${latestSchemaVersion + 1}`)
+    legacyNewer.close()
+
+    expectContinuumFailure(() => openContinuumDatabase(newerPaths), {
+      code: 'DATABASE_ERROR',
+      operation: 'migrate database',
+      message: `Database schema version ${latestSchemaVersion + 1} is newer than supported version ${latestSchemaVersion}.`,
+    })
+    const untouchedNewer = new Database(newerPaths.databasePath)
+    expect(pragmaNumber(untouchedNewer, 'user_version')).toBe(
+      latestSchemaVersion + 1,
+    )
+    expect(tableNames(untouchedNewer)).not.toContain('schema_migrations')
+    untouchedNewer.close()
   })
 })
 
@@ -631,6 +719,14 @@ function pragmaText(database: Database, name: string): string {
   return String(
     (database.query(`PRAGMA ${name}`).get() as Record<string, string>)[name],
   )
+}
+
+function schemaVersion(database: Database): number {
+  if (!tableNames(database).includes('schema_migrations')) return 0
+  const row = database
+    .query('SELECT MAX(version) AS version FROM schema_migrations')
+    .get() as { version: number | null } | null
+  return row?.version ?? 0
 }
 
 function tableNames(database: Database): string[] {

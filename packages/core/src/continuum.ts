@@ -5,6 +5,8 @@ import {
   resolveContinuumDataPaths,
   type DataPathOptions,
 } from './database/database'
+import { createBunSqliteDriver } from './database/bun-sqlite-driver'
+import type { SqliteDriver } from './database/sqlite-driver'
 import {
   getMemory,
   searchMemory,
@@ -86,11 +88,12 @@ export function createContinuumImporter(
 }
 
 function ownDatabase(options: DataPathOptions): {
-  get(): Database
+  get(): SqliteDriver
   close(): void
 } {
   const paths = resolveContinuumDataPaths(options)
   let database: Database | undefined
+  let driver: SqliteDriver | undefined
   let closed = false
 
   return {
@@ -103,13 +106,15 @@ function ownDatabase(options: DataPathOptions): {
         })
       }
       database ??= openContinuumDatabase(paths)
-      return database
+      driver ??= createBunSqliteDriver(database)
+      return driver
     },
     close() {
       if (closed) return
       closed = true
       const openDatabase = database
       database = undefined
+      driver = undefined
       openDatabase?.close()
     },
   }

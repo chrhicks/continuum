@@ -4,7 +4,13 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { ContinuumError } from '../errors'
-import { applyMigrations } from './migrations'
+import {
+  applyMigrations,
+  createSchemaMigrationsTableSql,
+  latestSchemaVersion,
+} from './migrations'
+import { createBunSqliteDriver } from './bun-sqlite-driver'
+import { queryOne, type SqliteDriver } from './sqlite-driver'
 
 const databaseFileName = 'continuum.db'
 const defaultBusyTimeoutMs = 5_000
@@ -61,7 +67,9 @@ export function openContinuumDatabase(paths: ContinuumDataPaths): Database {
       database.exec('PRAGMA foreign_keys = ON')
       enableWalJournalMode(database)
       database.exec('PRAGMA synchronous = NORMAL')
-      applyMigrations(database)
+      const driver = createBunSqliteDriver(database)
+      bridgeLegacySchemaVersion(database, driver)
+      applyMigrations(driver)
       makeUserPrivate(paths.databasePath, 0o600)
       makeUserPrivate(`${paths.databasePath}-wal`, 0o600)
       makeUserPrivate(`${paths.databasePath}-shm`, 0o600)
@@ -152,4 +160,48 @@ function validateDataPaths(paths: ContinuumDataPaths): void {
 function makeUserPrivate(path: string, mode: number): void {
   if (process.platform === 'win32' || !existsSync(path)) return
   chmodSync(path, mode)
+}
+
+function bridgeLegacySchemaVersion(
+  database: Database,
+  driver: SqliteDriver,
+): void {
+  if (readLegacyUserVersion(database) <= 0) return
+
+  driver.transaction(() => {
+    const legacyVersion = readLegacyUserVersion(database)
+    if (legacyVersion <= 0) return
+
+    if (legacyVersion > latestSchemaVersion) {
+      throw new ContinuumError({
+        code: 'DATABASE_ERROR',
+        operation: 'migrate database',
+        message: `Database schema version ${legacyVersion} is newer than supported version ${latestSchemaVersion}.`,
+      })
+    }
+
+    driver.exec(createSchemaMigrationsTableSql)
+    const currentVersion =
+      queryOne<{ version: number | null }>(
+        driver,
+        'SELECT MAX(version) AS version FROM schema_migrations',
+      )?.version ?? 0
+
+    if (currentVersion === 0) {
+      driver.query(
+        `INSERT INTO schema_migrations (version, name, applied_at)
+         VALUES (?, ?, ?)`,
+        [legacyVersion, 'legacy user_version', new Date().toISOString()],
+      )
+    }
+
+    database.exec('PRAGMA user_version = 0')
+  }, 'write')
+}
+
+function readLegacyUserVersion(database: Database): number {
+  const row = database.query('PRAGMA user_version').get() as {
+    user_version: number
+  } | null
+  return row?.user_version ?? 0
 }

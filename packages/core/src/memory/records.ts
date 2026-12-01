@@ -1,4 +1,4 @@
-import type { Database } from 'bun:sqlite'
+import { queryOne, type SqliteDriver } from '../database/sqlite-driver'
 import { ContinuumError } from '../errors'
 import {
   prepareWorkspaceResolution,
@@ -80,86 +80,75 @@ export function prepareImportedMemoryRecord(
 }
 
 export function writeMemoryRecord(
-  database: Database,
+  driver: SqliteDriver,
   input: PreparedRecord,
 ): MemoryRecord {
   const preparedWorkspace = prepareWorkspaceResolution(input.workspace)
   const operation = input.importMode ? 'import memory record' : 'record memory'
 
   try {
-    return database
-      .transaction(() => {
-        const workspace = registerWorkspaceInTransaction(
-          database,
-          preparedWorkspace,
-        )
-        const existing = findStoredRecord(database, input.id)
-        if (existing) {
-          return acceptIdempotentImport(database, existing, workspace.id, input)
+    return driver.transaction(() => {
+      const workspace = registerWorkspaceInTransaction(
+        driver,
+        preparedWorkspace,
+      )
+      const existing = findStoredRecord(driver, input.id)
+      if (existing) {
+        return acceptIdempotentImport(driver, existing, workspace.id, input)
+      }
+
+      const supersededRows = input.supersedes.map((id) => {
+        const record = findStoredRecord(driver, id)
+        if (!record) {
+          throw new ContinuumError({
+            code: 'NOT_FOUND',
+            operation,
+            message: 'A superseded memory record was not found.',
+            context: { recordId: id },
+          })
         }
+        if (record.workspace_id !== workspace.id) {
+          throw validationError(
+            'Superseded memory records must belong to the same workspace.',
+            operation,
+            { recordId: id },
+          )
+        }
+        return record
+      })
 
-        const supersededRows = input.supersedes.map((id) => {
-          const record = findStoredRecord(database, id)
-          if (!record) {
-            throw new ContinuumError({
-              code: 'NOT_FOUND',
-              operation,
-              message: 'A superseded memory record was not found.',
-              context: { recordId: id },
-            })
-          }
-          if (record.workspace_id !== workspace.id) {
-            throw validationError(
-              'Superseded memory records must belong to the same workspace.',
-              operation,
-              { recordId: id },
-            )
-          }
-          return record
-        })
-
-        const inserted = database
-          .query(
-            `INSERT INTO memory_records
+      const inserted = queryOne<{ rowid: number }>(
+        driver,
+        `INSERT INTO memory_records
            (id, workspace_id, kind, content, created_at)
            VALUES (?, ?, ?, ?, ?)
            RETURNING rowid`,
-          )
-          .get(
-            input.id,
-            workspace.id,
-            input.kind,
-            input.content,
-            input.createdAt,
-          ) as { rowid: number }
+        [input.id, workspace.id, input.kind, input.content, input.createdAt],
+      ) as { rowid: number }
 
-        for (const tag of input.tags) {
-          database
-            .query(
-              `INSERT INTO memory_record_tags (record_rowid, tag)
+      for (const tag of input.tags) {
+        driver.query(
+          `INSERT INTO memory_record_tags (record_rowid, tag)
              VALUES (?, ?)`,
-            )
-            .run(inserted.rowid, tag)
-        }
-        for (const record of supersededRows) {
-          database
-            .query(
-              `INSERT INTO memory_supersessions
+          [inserted.rowid, tag],
+        )
+      }
+      for (const record of supersededRows) {
+        driver.query(
+          `INSERT INTO memory_supersessions
              (record_rowid, superseded_record_rowid)
              VALUES (?, ?)`,
-            )
-            .run(inserted.rowid, record.rowid)
-        }
-        database
-          .query(
-            `INSERT INTO memory_fts (rowid, content, kind, tags)
+          [inserted.rowid, record.rowid],
+        )
+      }
+      driver.query(
+        `INSERT INTO memory_fts (rowid, content, kind, tags)
            VALUES (?, ?, ?, ?)`,
-          )
-          .run(inserted.rowid, input.content, input.kind, input.tags.join(' '))
+        [inserted.rowid, input.content, input.kind, input.tags.join(' ')],
+      )
 
-        return readMemoryRecord(database, inserted.rowid)
-      })
-      .immediate()
+      return readMemoryRecord(driver, inserted.rowid)
+    }, 'write')
   } catch (cause) {
     if (cause instanceof ContinuumError) throw cause
     throw new ContinuumError({
@@ -218,7 +207,7 @@ function normalizeRecordIds(ids: string[], operation: string): string[] {
 }
 
 function acceptIdempotentImport(
-  database: Database,
+  driver: SqliteDriver,
   existing: StoredRecord,
   workspaceId: string,
   input: PreparedRecord,
@@ -227,7 +216,7 @@ function acceptIdempotentImport(
     throw recordIdCollision(input.id, 'record memory')
   }
 
-  const existingRecord = readMemoryRecord(database, existing.rowid)
+  const existingRecord = readMemoryRecord(driver, existing.rowid)
   const matches =
     existing.workspace_id === workspaceId &&
     existingRecord.kind === input.kind &&
@@ -248,17 +237,20 @@ function recordIdCollision(id: string, operation: string): ContinuumError {
   )
 }
 
-function findStoredRecord(database: Database, id: string): StoredRecord | null {
-  return database
-    .query(
-      `SELECT rowid, id, workspace_id, kind, content, created_at
+function findStoredRecord(
+  driver: SqliteDriver,
+  id: string,
+): StoredRecord | null {
+  return queryOne<StoredRecord>(
+    driver,
+    `SELECT rowid, id, workspace_id, kind, content, created_at
        FROM memory_records WHERE id = ?`,
-    )
-    .get(id) as StoredRecord | null
+    [id],
+  )
 }
 
-function readMemoryRecord(database: Database, rowid: number): MemoryRecord {
-  const record = readMemoryRecords(database, [rowid]).get(rowid)
+function readMemoryRecord(driver: SqliteDriver, rowid: number): MemoryRecord {
+  const record = readMemoryRecords(driver, [rowid]).get(rowid)
   if (!record) {
     throw new ContinuumError({
       code: 'DATABASE_ERROR',
@@ -270,19 +262,18 @@ function readMemoryRecord(database: Database, rowid: number): MemoryRecord {
 }
 
 export function readMemoryRecords(
-  database: Database,
+  driver: SqliteDriver,
   rowids: number[],
 ): Map<number, MemoryRecord> {
   if (rowids.length === 0) return new Map()
 
   const placeholders = rowids.map(() => '?').join(', ')
-  const rows = database
-    .query(
-      `SELECT rowid, id, workspace_id, kind, content, created_at
+  const rows = driver.query<StoredRecord>(
+    `SELECT rowid, id, workspace_id, kind, content, created_at
        FROM memory_records
        WHERE rowid IN (${placeholders})`,
-    )
-    .all(...rowids) as StoredRecord[]
+    rowids,
+  )
   const records = new Map<number, MemoryRecord>()
   for (const row of rows) {
     records.set(row.rowid, {
@@ -297,41 +288,38 @@ export function readMemoryRecords(
     })
   }
 
-  const tags = database
-    .query(
-      `SELECT record_rowid, tag
+  const tags = driver.query<{ record_rowid: number; tag: string }>(
+    `SELECT record_rowid, tag
        FROM memory_record_tags
        WHERE record_rowid IN (${placeholders})
        ORDER BY record_rowid, tag`,
-    )
-    .all(...rowids) as Array<{ record_rowid: number; tag: string }>
+    rowids,
+  )
   for (const tag of tags) records.get(tag.record_rowid)?.tags.push(tag.tag)
 
-  const supersedes = database
-    .query(
-      `SELECT s.record_rowid, old.id
+  const supersedes = driver.query<{ record_rowid: number; id: string }>(
+    `SELECT s.record_rowid, old.id
        FROM memory_supersessions s
        JOIN memory_records old ON old.rowid = s.superseded_record_rowid
        WHERE s.record_rowid IN (${placeholders})
        ORDER BY s.record_rowid, old.id`,
-    )
-    .all(...rowids) as Array<{ record_rowid: number; id: string }>
+    rowids,
+  )
   for (const relationship of supersedes) {
     records.get(relationship.record_rowid)?.supersedes.push(relationship.id)
   }
 
-  const supersededBy = database
-    .query(
-      `SELECT s.superseded_record_rowid, replacement.id
+  const supersededBy = driver.query<{
+    superseded_record_rowid: number
+    id: string
+  }>(
+    `SELECT s.superseded_record_rowid, replacement.id
        FROM memory_supersessions s
        JOIN memory_records replacement ON replacement.rowid = s.record_rowid
        WHERE s.superseded_record_rowid IN (${placeholders})
        ORDER BY s.superseded_record_rowid, replacement.id`,
-    )
-    .all(...rowids) as Array<{
-    superseded_record_rowid: number
-    id: string
-  }>
+    rowids,
+  )
   for (const relationship of supersededBy) {
     records
       .get(relationship.superseded_record_rowid)

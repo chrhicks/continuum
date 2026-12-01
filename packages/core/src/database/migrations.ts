@@ -1,5 +1,5 @@
-import type { Database } from 'bun:sqlite'
 import { ContinuumError } from '../errors'
+import { queryOne, type SqliteDriver } from './sqlite-driver'
 
 const migrations = [
   {
@@ -146,54 +146,47 @@ const migrations = [
 
 export const latestSchemaVersion = migrations.at(-1)?.version ?? 0
 
-export function applyMigrations(database: Database): void {
-  let transactionStarted = false
+export const createSchemaMigrationsTableSql = `
+  CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+  )
+`
+
+export function applyMigrations(driver: SqliteDriver): void {
   let activeMigration: (typeof migrations)[number] | undefined
 
   try {
-    database.exec('BEGIN IMMEDIATE')
-    transactionStarted = true
+    driver.transaction(() => {
+      driver.exec(createSchemaMigrationsTableSql)
 
-    const currentVersion = readSchemaVersion(database)
-    if (currentVersion > latestSchemaVersion) {
-      throw new ContinuumError({
-        code: 'DATABASE_ERROR',
-        operation: 'migrate database',
-        message: `Database schema version ${currentVersion} is newer than supported version ${latestSchemaVersion}.`,
-      })
-    }
-
-    for (const migration of migrations) {
-      if (migration.version <= currentVersion) continue
-      activeMigration = migration
-      database.exec(migration.sql)
-      database.exec(`PRAGMA user_version = ${migration.version}`)
-    }
-
-    database.exec('COMMIT')
-    transactionStarted = false
-  } catch (cause) {
-    let migrationCause = cause
-    if (transactionStarted) {
-      try {
-        database.exec('ROLLBACK')
-      } catch (rollbackCause) {
-        migrationCause = new AggregateError(
-          [cause, rollbackCause],
-          'Migration and rollback both failed.',
-        )
+      const currentVersion = readSchemaVersion(driver)
+      if (currentVersion > latestSchemaVersion) {
+        throw new ContinuumError({
+          code: 'DATABASE_ERROR',
+          operation: 'migrate database',
+          message: `Database schema version ${currentVersion} is newer than supported version ${latestSchemaVersion}.`,
+        })
       }
-    }
-    if (cause instanceof ContinuumError) {
-      if (migrationCause === cause) throw cause
-      throw new ContinuumError({
-        code: cause.code,
-        operation: cause.operation,
-        message: cause.message,
-        context: cause.context,
-        cause: migrationCause,
-      })
-    }
+
+      for (const migration of migrations) {
+        if (migration.version <= currentVersion) continue
+        activeMigration = migration
+        driver.exec(migration.sql)
+        driver.query(`
+          INSERT INTO schema_migrations
+            (version, name, applied_at)
+          VALUES (?, ?, ?)
+        `, [
+          migration.version,
+          migration.name,
+          new Date().toISOString()
+        ])
+      }
+    }, 'write')
+  } catch (cause) {
+    if (cause instanceof ContinuumError) throw cause
 
     throw new ContinuumError({
       code: 'DATABASE_ERROR',
@@ -201,14 +194,12 @@ export function applyMigrations(database: Database): void {
       message: activeMigration
         ? `Failed to apply migration ${activeMigration.version}: ${activeMigration.name}.`
         : 'Failed to begin database migrations.',
-      cause: migrationCause,
+      cause,
     })
   }
 }
 
-function readSchemaVersion(database: Database): number {
-  const row = database.query('PRAGMA user_version').get() as {
-    user_version: number
-  }
-  return row.user_version
+function readSchemaVersion(driver: SqliteDriver): number {
+  const row = queryOne<{ version: number | null }>(driver, 'SELECT MAX(version) AS version FROM schema_migrations')
+  return row?.version ?? 0
 }
