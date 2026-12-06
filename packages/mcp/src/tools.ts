@@ -261,10 +261,7 @@ export function registerContinuumTools(
       outputSchema: guideOutputSchema,
       annotations: readOnlyAnnotations,
     },
-    () =>
-      callCoreTool('continuum_guide', 'Continuum usage guidance', () =>
-        getGuide(),
-      ),
+    () => callCoreTool('continuum_guide', () => getGuide()),
   )
 
   server.registerTool(
@@ -277,7 +274,7 @@ export function registerContinuumTools(
       annotations: readOnlyAnnotations,
     },
     () =>
-      callCoreTool('continuum_workspace_list', 'Continuum workspace list', () =>
+      callCoreTool('continuum_workspace_list', () =>
         continuum.listWorkspaces(),
       ),
   )
@@ -297,9 +294,7 @@ export function registerContinuumTools(
       },
     },
     (input) =>
-      callCoreTool('continuum_summary', 'Continuum workspace summary', () =>
-        continuum.summary(input),
-      ),
+      callCoreTool('continuum_summary', () => continuum.summary(input)),
   )
 
   server.registerTool(
@@ -317,9 +312,7 @@ export function registerContinuumTools(
       },
     },
     (input) =>
-      callCoreTool('continuum_memory_record', 'Continuum memory record', () =>
-        continuum.record(input),
-      ),
+      callCoreTool('continuum_memory_record', () => continuum.record(input)),
   )
 
   server.registerTool(
@@ -332,9 +325,7 @@ export function registerContinuumTools(
       annotations: readOnlyAnnotations,
     },
     (input) =>
-      callCoreTool('continuum_memory_search', 'Continuum memory search', () =>
-        continuum.search(input),
-      ),
+      callCoreTool('continuum_memory_search', () => continuum.search(input)),
   )
 
   server.registerTool(
@@ -346,34 +337,26 @@ export function registerContinuumTools(
       outputSchema: getOutputSchema,
       annotations: readOnlyAnnotations,
     },
-    (input) =>
-      callCoreTool(
-        'continuum_memory_get',
-        'Continuum exact memory retrieval',
-        () => continuum.get(input),
-      ),
+    (input) => callCoreTool('continuum_memory_get', () => continuum.get(input)),
   )
 }
 
 function callCoreTool<T extends object>(
   toolName: string,
-  successText: string,
   operation: () => T,
 ): CallToolResult {
   try {
-    return successResult(operation(), successText)
+    return successResult(operation())
   } catch (cause) {
     return errorResult(cause, toolName)
   }
 }
 
-function successResult<T extends object>(
-  value: T,
-  text: string,
-): CallToolResult {
+function successResult<T extends object>(value: T): CallToolResult {
+  const structuredContent = { ...value } as Record<string, unknown>
   return {
-    content: [{ type: 'text', text: `${text} returned as structured data.` }],
-    structuredContent: { ...value } as Record<string, unknown>,
+    content: [{ type: 'text', text: JSON.stringify(structuredContent) }],
+    structuredContent,
   }
 }
 
