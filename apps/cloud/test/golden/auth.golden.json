@@ -1,0 +1,36 @@
+{
+  "authenticated": {
+    "ok": false,
+    "error": {
+      "_tag": "UnauthenticatedError",
+      "reason": "invalid_token"
+    }
+  },
+  "readOnlyToken": {
+    "ok": true,
+    "value": {
+      "token": "ctm_v1.id_test_provisioned.<secret:1>",
+      "record": {
+        "id": "<uuid:1>",
+        "label": "test-token",
+        "canRead": true,
+        "canWrite": false,
+        "allWorkspaces": false,
+        "workspaceIds": [
+          "ws-1"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "revokedAt": null,
+        "lastUsedAt": null
+      }
+    }
+  },
+  "allWorkspaceToken": {
+    "ok": false,
+    "error": {
+      "_tag": "InvalidAuthInputError",
+      "field": "workspace_ids",
+      "reason": "all workspace ids must be valid and non-empty"
+    }
+  }
+}
