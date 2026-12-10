@@ -210,9 +210,9 @@ export const mintToken = Effect.fn('CloudAuth.mintToken')(function* (driver: Sql
   if (!(input.canRead || input.canWrite))
     return yield* new InvalidAuthInputError({ field: 'read_write', reason: 'user must be able to read OR write (or both)' })
 
-  const cleanedWorkspaceIds = input.workspaceIds.map(w => w.trim()).filter(id => id.length > 0)
+  const cleanedWorkspaceIds = input.workspaceIds.map(w => w.trim())
 
-  if (!cleanedWorkspaceIds.length)
+  if (cleanedWorkspaceIds.some(id => id.length === 0))
     return yield* new InvalidAuthInputError({ field: 'workspace_ids', reason: 'all workspace ids must be valid and non-empty' })
 
   const workspaceIds = Array.fromIterable(new Set(cleanedWorkspaceIds).values())
@@ -494,9 +494,8 @@ export const authorizeScope = Effect.fn('CloudAuth.authorizeScope')(
 
     const trimmedIds = request.target.workspaceIds
       .map(w => w.trim())
-      .filter(id => id.length > 0)
 
-    if (!trimmedIds.length)
+    if (trimmedIds.length === 0 || trimmedIds.some(id => id.length === 0))
       return yield* new InvalidAuthInputError({ field: 'workspaceIds', reason: 'workspace ids required' })
 
     const workspaceIds = Array.fromIterable(new Set(trimmedIds).values())

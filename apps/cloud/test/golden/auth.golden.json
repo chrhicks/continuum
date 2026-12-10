@@ -1,4 +1,6 @@
 {
+  "unprovisionedCheck": false,
+  "provisionedCheck": true,
   "authenticated": {
     "ok": false,
     "error": {
@@ -26,11 +28,404 @@
     }
   },
   "allWorkspaceToken": {
+    "ok": true,
+    "value": {
+      "token": "ctm_v1.id_test_provisioned.<secret:2>",
+      "record": {
+        "id": "<uuid:2>",
+        "label": "test-token",
+        "canRead": true,
+        "canWrite": true,
+        "allWorkspaces": true,
+        "workspaceIds": [],
+        "createdAt": "2026-01-01T00:01:00.000Z",
+        "revokedAt": null,
+        "lastUsedAt": null
+      }
+    }
+  },
+  "scopedWriteToken": {
+    "ok": true,
+    "value": {
+      "token": "ctm_v1.id_test_provisioned.<secret:3>",
+      "record": {
+        "id": "<uuid:3>",
+        "label": "scoped-write-token",
+        "canRead": false,
+        "canWrite": true,
+        "allWorkspaces": false,
+        "workspaceIds": [
+          "ws-1"
+        ],
+        "createdAt": "2026-01-01T00:02:00.000Z",
+        "revokedAt": null,
+        "lastUsedAt": null
+      }
+    }
+  },
+  "malformedTokenReadWrite": {
+    "ok": false,
+    "error": {
+      "_tag": "InvalidAuthInputError",
+      "field": "read_write",
+      "reason": "user must be able to read OR write (or both)"
+    }
+  },
+  "malformedTokenRead": {
     "ok": false,
     "error": {
       "_tag": "InvalidAuthInputError",
       "field": "workspace_ids",
       "reason": "all workspace ids must be valid and non-empty"
     }
-  }
+  },
+  "malformedTokenAllWorkspace": {
+    "ok": false,
+    "error": {
+      "_tag": "InvalidAuthInputError",
+      "field": "all_workspaces",
+      "reason": "workspaceIds must be empty if all_workspaces is enabled"
+    }
+  },
+  "malformedTokenWorkspaceEmpty": {
+    "ok": false,
+    "error": {
+      "_tag": "InvalidAuthInputError",
+      "field": "all_workspaces",
+      "reason": "workspaceIds must be non-empty if all_workspaces is disabled"
+    }
+  },
+  "noHeaderToken": {
+    "ok": false,
+    "error": {
+      "_tag": "UnauthenticatedError",
+      "reason": "missing_header"
+    }
+  },
+  "malformedBearerToken": {
+    "ok": false,
+    "error": {
+      "_tag": "UnauthenticatedError",
+      "reason": "malformed_token"
+    }
+  },
+  "parsedReadOnlyToken": {
+    "ok": true,
+    "value": {
+      "tenantId": "id_test_provisioned",
+      "rawToken": "ctm_v1.id_test_provisioned.<secret:1>"
+    }
+  },
+  "authenticatedReadOnlyToken": {
+    "ok": true,
+    "value": {
+      "id": "<uuid:1>",
+      "label": "test-token",
+      "canRead": true,
+      "canWrite": false,
+      "allWorkspaces": false,
+      "workspaceIds": [
+        "ws-1"
+      ],
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "revokedAt": null,
+      "lastUsedAt": "2026-01-01T00:07:00.000Z"
+    }
+  },
+  "authorizedReadAllNarrowed": {
+    "ok": true,
+    "value": {
+      "kind": "workspaces",
+      "workspaceIds": [
+        "ws-1"
+      ]
+    }
+  },
+  "authorizedReadExplicitOk": {
+    "ok": true,
+    "value": {
+      "kind": "workspaces",
+      "workspaceIds": [
+        "ws-1"
+      ]
+    }
+  },
+  "authorizedReadExplicitForbidden": {
+    "ok": false,
+    "error": {
+      "_tag": "ForbiddenError",
+      "operation": "memory.search",
+      "reason": "invalid requested scope"
+    }
+  },
+  "authorizedReadExplicitEmpty": {
+    "ok": false,
+    "error": {
+      "_tag": "InvalidAuthInputError",
+      "field": "workspaceIds",
+      "reason": "workspace ids required"
+    }
+  },
+  "authorizedWriteReadOnlyForbidden": {
+    "ok": false,
+    "error": {
+      "_tag": "ForbiddenError",
+      "operation": "memory.record",
+      "reason": "invalid requested scope"
+    }
+  },
+  "parsedAllWorkspaceToken": {
+    "ok": true,
+    "value": {
+      "tenantId": "id_test_provisioned",
+      "rawToken": "ctm_v1.id_test_provisioned.<secret:2>"
+    }
+  },
+  "authenticatedAllWorkspaceToken": {
+    "ok": true,
+    "value": {
+      "id": "<uuid:2>",
+      "label": "test-token",
+      "canRead": true,
+      "canWrite": true,
+      "allWorkspaces": true,
+      "workspaceIds": [],
+      "createdAt": "2026-01-01T00:01:00.000Z",
+      "revokedAt": null,
+      "lastUsedAt": "2026-01-01T00:37:00.000Z"
+    }
+  },
+  "authorizedAllWorkspaceReadAll": {
+    "ok": true,
+    "value": {
+      "kind": "all"
+    }
+  },
+  "authorizedAllWorkspaceReadExplicit": {
+    "ok": true,
+    "value": {
+      "kind": "workspaces",
+      "workspaceIds": [
+        "ws-1",
+        "ws-2"
+      ]
+    }
+  },
+  "authorizedAllWorkspaceWriteOk": {
+    "ok": true,
+    "value": {
+      "kind": "workspaces",
+      "workspaceIds": [
+        "ws-2"
+      ]
+    }
+  },
+  "authorizedWriteBlankWorkspace": {
+    "ok": false,
+    "error": {
+      "_tag": "InvalidAuthInputError",
+      "field": "workspaceId",
+      "reason": "workspace required"
+    }
+  },
+  "authorizedScopedWriteOk": {
+    "ok": true,
+    "value": {
+      "kind": "workspaces",
+      "workspaceIds": [
+        "ws-1"
+      ]
+    }
+  },
+  "authorizedScopedWriteForbidden": {
+    "ok": false,
+    "error": {
+      "_tag": "ForbiddenError",
+      "operation": "memory.record",
+      "reason": "workspace not allowed"
+    }
+  },
+  "authorizedScopedWriteReadForbidden": {
+    "ok": false,
+    "error": {
+      "_tag": "ForbiddenError",
+      "operation": "memory.search",
+      "reason": "invalid requested scope"
+    }
+  },
+  "noTenantToken": {
+    "ok": false,
+    "error": {
+      "_tag": "UnauthenticatedError",
+      "reason": "invalid_token"
+    }
+  },
+  "noHashToken": {
+    "ok": false,
+    "error": {
+      "_tag": "UnauthenticatedError",
+      "reason": "invalid_token"
+    }
+  },
+  "firstRevoke": {
+    "ok": true,
+    "value": {
+      "id": "<uuid:1>",
+      "label": "test-token",
+      "canRead": true,
+      "canWrite": false,
+      "allWorkspaces": false,
+      "workspaceIds": [
+        "ws-1"
+      ],
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "revokedAt": "2026-01-01T01:37:00.000Z",
+      "lastUsedAt": "2026-01-01T00:07:00.000Z"
+    }
+  },
+  "idempotentRevoke": {
+    "ok": true,
+    "value": {
+      "id": "<uuid:1>",
+      "label": "test-token",
+      "canRead": true,
+      "canWrite": false,
+      "allWorkspaces": false,
+      "workspaceIds": [
+        "ws-1"
+      ],
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "revokedAt": "2026-01-01T01:37:00.000Z",
+      "lastUsedAt": "2026-01-01T00:07:00.000Z"
+    }
+  },
+  "missingRevoke": {
+    "ok": false,
+    "error": {
+      "_tag": "TokenNotFoundError",
+      "tokenId": "<uuid:4>"
+    }
+  },
+  "revokedTokenAuth": {
+    "ok": false,
+    "error": {
+      "_tag": "UnauthenticatedError",
+      "reason": "invalid_token"
+    }
+  },
+  "listedTokens": {
+    "ok": true,
+    "value": [
+      {
+        "id": "<uuid:3>",
+        "label": "scoped-write-token",
+        "canRead": false,
+        "canWrite": true,
+        "allWorkspaces": false,
+        "workspaceIds": [
+          "ws-1"
+        ],
+        "createdAt": "2026-01-01T00:02:00.000Z",
+        "revokedAt": null,
+        "lastUsedAt": null
+      },
+      {
+        "id": "<uuid:2>",
+        "label": "test-token",
+        "canRead": true,
+        "canWrite": true,
+        "allWorkspaces": true,
+        "workspaceIds": [],
+        "createdAt": "2026-01-01T00:01:00.000Z",
+        "revokedAt": null,
+        "lastUsedAt": "2026-01-01T00:37:00.000Z"
+      },
+      {
+        "id": "<uuid:1>",
+        "label": "test-token",
+        "canRead": true,
+        "canWrite": false,
+        "allWorkspaces": false,
+        "workspaceIds": [
+          "ws-1"
+        ],
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "revokedAt": "2026-01-01T01:37:00.000Z",
+        "lastUsedAt": "2026-01-01T00:07:00.000Z"
+      }
+    ]
+  },
+  "apiTokensTable": [
+    {
+      "id": "<uuid:1>",
+      "label": "test-token",
+      "token_hash": "<sha256:1>",
+      "can_read": 1,
+      "can_write": 0,
+      "all_workspaces": 0,
+      "created_at": "2026-01-01T00:00:00.000Z",
+      "revoked_at": "2026-01-01T01:37:00.000Z",
+      "last_used_at": "2026-01-01T00:07:00.000Z"
+    },
+    {
+      "id": "<uuid:2>",
+      "label": "test-token",
+      "token_hash": "<sha256:2>",
+      "can_read": 1,
+      "can_write": 1,
+      "all_workspaces": 1,
+      "created_at": "2026-01-01T00:01:00.000Z",
+      "revoked_at": null,
+      "last_used_at": "2026-01-01T00:37:00.000Z"
+    },
+    {
+      "id": "<uuid:3>",
+      "label": "scoped-write-token",
+      "token_hash": "<sha256:3>",
+      "can_read": 0,
+      "can_write": 1,
+      "all_workspaces": 0,
+      "created_at": "2026-01-01T00:02:00.000Z",
+      "revoked_at": null,
+      "last_used_at": null
+    }
+  ],
+  "auditLogTable": [
+    {
+      "id": 1,
+      "token_id": "<uuid:1>",
+      "actor_kind": "admin",
+      "operation": "token.mint",
+      "workspace_id": null,
+      "status": 201,
+      "created_at": "2026-01-01T00:00:00.000Z"
+    },
+    {
+      "id": 2,
+      "token_id": "<uuid:2>",
+      "actor_kind": "admin",
+      "operation": "token.mint",
+      "workspace_id": null,
+      "status": 201,
+      "created_at": "2026-01-01T00:01:00.000Z"
+    },
+    {
+      "id": 3,
+      "token_id": "<uuid:3>",
+      "actor_kind": "admin",
+      "operation": "token.mint",
+      "workspace_id": null,
+      "status": 201,
+      "created_at": "2026-01-01T00:02:00.000Z"
+    },
+    {
+      "id": 4,
+      "token_id": "<uuid:1>",
+      "actor_kind": "admin",
+      "operation": "token.revoke",
+      "workspace_id": null,
+      "status": 200,
+      "created_at": "2026-01-01T01:37:00.000Z"
+    }
+  ]
 }
